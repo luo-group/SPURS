@@ -153,6 +153,7 @@ The SPURSx manuscript will be out soon.
 
 Built on [ProteinMPNN](https://github.com/dauparas/ProteinMPNN),
 [ThermoMPNN](https://github.com/Kuhlman-Lab/ThermoMPNN),
-[ESM](https://github.com/facebookresearch/esm), and
-[ByProt](https://github.com/BytedProtein/ByProt).
+[ESM](https://github.com/facebookresearch/esm),
+[ByProt](https://github.com/BytedProtein/ByProt), and 
+[pLMs-interpretability](https://github.com/zzhangzzhang/pLMs-interpretability)
 See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY.md).
