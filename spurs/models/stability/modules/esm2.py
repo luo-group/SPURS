@@ -37,15 +37,15 @@ class ESM2(nn.Module):
         pretrained_model, alphabet = esm.pretrained.load_model_and_alphabet_hub(name)
 
         pretrained_args = Cfg(
-            num_layers=pretrained_model.num_layers, 
-            embed_dim=pretrained_model.embed_dim, 
-            attention_heads=pretrained_model.attention_heads, 
-            token_dropout=pretrained_model.token_dropout, 
+            num_layers=pretrained_model.num_layers,
+            embed_dim=pretrained_model.embed_dim,
+            attention_heads=pretrained_model.attention_heads,
+            token_dropout=pretrained_model.token_dropout,
         )
         args = merge_config(pretrained_args, args)
 
-        model = cls(args, deepcopy(alphabet)) 
-        out = model.load_state_dict(pretrained_model.state_dict(), strict=False)        
+        model = cls(args, deepcopy(alphabet))
+        out = model.load_state_dict(pretrained_model.state_dict(), strict=False)
         log.info(f"missing keys: {out.missing_keys}")
         log.info(f"unexpected keys: {out.unexpected_keys}")
         del pretrained_model
@@ -55,7 +55,7 @@ class ESM2(nn.Module):
             param.requires_grad = False
         if ret_alphabet:
             return model, alphabet
-        return model 
+        return model
 
     def __init__(
         self,
@@ -84,8 +84,8 @@ class ESM2(nn.Module):
         self.token_dropout = args.token_dropout
         #CHANGED
         self._init_submodules()
-        
-        
+
+
 
     def _init_submodules(self):
         self.embed_scale = 1
@@ -108,7 +108,7 @@ class ESM2(nn.Module):
             self.append_eos,
             eos_idx=self.eos_idx,
         )
-        
+
         self.emb_layer_norm_after = ESM1bLayerNorm(self.embed_dim)
 
         self.lm_head = RobertaLMHead(
@@ -188,8 +188,8 @@ class ESM2(nn.Module):
         #         attn_weights.append(attn.transpose(1, 0))
 
         x, hidden_representations, attn_weights, layer_idx = self.forward_layers(
-            x, encoder_out, padding_mask, 
-            repr_layers=repr_layers, 
+            x, encoder_out, padding_mask,
+            repr_layers=repr_layers,
             hidden_representations=hidden_representations,
             need_head_weights=need_head_weights,
             attn_weights=attn_weights if need_head_weights else None

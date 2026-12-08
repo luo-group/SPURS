@@ -38,22 +38,22 @@ class ESM2WithStructuralAdatper(nn.Module):
         pretrained_model, alphabet = esm.pretrained.load_model_and_alphabet_hub(name)
 
         pretrained_args = Cfg(
-            num_layers=pretrained_model.num_layers, 
-            embed_dim=pretrained_model.embed_dim, 
-            attention_heads=pretrained_model.attention_heads, 
-            token_dropout=pretrained_model.token_dropout, 
+            num_layers=pretrained_model.num_layers,
+            embed_dim=pretrained_model.embed_dim,
+            attention_heads=pretrained_model.attention_heads,
+            token_dropout=pretrained_model.token_dropout,
         )
         args = merge_config(pretrained_args, args)
         # args.adapter_layer_indices = getattr(args, 'adapter_layer_indices', [6, 20, 32])
 
         args.adapter_layer_indices = args.adapter_layer_indices
         args.adapter_layer_indices = list(
-            map(lambda x: (args.num_layers + x) % args.num_layers, 
+            map(lambda x: (args.num_layers + x) % args.num_layers,
                 args.adapter_layer_indices)
         )
 
-        model = cls(args, deepcopy(alphabet)) 
-        out = model.load_state_dict(pretrained_model.state_dict(), strict=False)        
+        model = cls(args, deepcopy(alphabet))
+        out = model.load_state_dict(pretrained_model.state_dict(), strict=False)
         log.info(f"missing keys: {out.missing_keys}")
         log.info(f"unexpected keys: {out.unexpected_keys}")
         del pretrained_model
@@ -62,7 +62,7 @@ class ESM2WithStructuralAdatper(nn.Module):
         for pname, param in model.named_parameters():
             if 'adapter' not in pname:
                 param.requires_grad = False
-        return model 
+        return model
 
     def __init__(
         self,
@@ -92,12 +92,12 @@ class ESM2WithStructuralAdatper(nn.Module):
         #CHANGED
         self.use_adapter = True
         self._init_submodules()
-        
+
         if not self.use_adapter:
             for param in self.parameters():
                 param.requires_grad = False
-        
-        
+
+
 
     def _init_submodules(self):
         self.embed_scale = 1
@@ -121,7 +121,7 @@ class ESM2WithStructuralAdatper(nn.Module):
             self.append_eos,
             eos_idx=self.eos_idx,
         )
-        
+
         self.contact_head.eval()
         self.emb_layer_norm_after = ESM1bLayerNorm(self.embed_dim)
         self.emb_layer_norm_after.eval()
@@ -221,8 +221,8 @@ class ESM2WithStructuralAdatper(nn.Module):
         #         attn_weights.append(attn.transpose(1, 0))
 
         x, hidden_representations, attn_weights, layer_idx = self.forward_layers(
-            x, encoder_out, padding_mask, 
-            repr_layers=repr_layers, 
+            x, encoder_out, padding_mask,
+            repr_layers=repr_layers,
             hidden_representations=hidden_representations,
             need_head_weights=need_head_weights,
             attn_weights=attn_weights if need_head_weights else None
@@ -359,7 +359,7 @@ class TransforerLayerWithStructralAdapter(nn.Module):
         encoder_feats = encoder_feats.transpose(0, 1)
 
         x = self.structural_adapter_attn(
-            x, 
+            x,
             key=encoder_feats,
             value=encoder_feats,
             key_padding_mask=attn_padding_mask,

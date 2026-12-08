@@ -1,198 +1,18 @@
-import lmdb
-from tqdm import tqdm
-from atom3d.datasets import LMDBDataset
-import lmdb
-import pickle 
-from tqdm import tqdm
-import numpy as np
-import glob
-import os
-import torch
+# PDB parsing and featurization adapted from ProteinMPNN; see THIRD_PARTY.md.
 import itertools
 
-'''
-Adapted from ProteinMPNN 
-https://github.com/dauparas/ProteinMPNN/blob/main/protein_mpnn_utils.py#L72
-
-'''
-def parse_PDB_biounits(x, atoms=['N','CA','C'], chain=None):
-  '''
-  input:  x = PDB filename
-          atoms = atoms to extract (optional)
-  output: (length, atoms, coords=(x,y,z)), sequence
-  '''
-
-  alpha_1 = list("ARNDCQEGHILKMFPSTWYV-")
-  states = len(alpha_1)
-  alpha_3 = ['ALA','ARG','ASN','ASP','CYS','GLN','GLU','GLY','HIS','ILE',
-             'LEU','LYS','MET','PHE','PRO','SER','THR','TRP','TYR','VAL','GAP']
-  
-  aa_1_N = {a:n for n,a in enumerate(alpha_1)}
-  aa_3_N = {a:n for n,a in enumerate(alpha_3)}
-  aa_N_1 = {n:a for n,a in enumerate(alpha_1)}
-  aa_1_3 = {a:b for a,b in zip(alpha_1,alpha_3)}
-  aa_3_1 = {b:a for a,b in zip(alpha_1,alpha_3)}
-  
-  def AA_to_N(x):
-    # ["ARND"] -> [[0,1,2,3]]
-    x = np.array(x);
-    if x.ndim == 0: x = x[None]
-    return [[aa_1_N.get(a, states-1) for a in y] for y in x]
-  
-  def N_to_AA(x):
-    # [[0,1,2,3]] -> ["ARND"]
-    x = np.array(x);
-    if x.ndim == 1: x = x[None]
-    return ["".join([aa_N_1.get(a,"-") for a in y]) for y in x]
-
-  xyz,seq,min_resn,max_resn = {},{},1e6,-1e6
-  for line in open(x,"rb"):
-    line = line.decode("utf-8","ignore").rstrip()
-
-    if line[:6] == "HETATM" and line[17:17+3] == "MSE":
-      line = line.replace("HETATM","ATOM  ")
-      line = line.replace("MSE","MET")
-
-    if line[:4] == "ATOM":
-      ch = line[21:22]
-      if ch == chain or chain is None:
-        atom = line[12:12+4].strip()
-        resi = line[17:17+3]
-        resn = line[22:22+5].strip()
-        x,y,z = [float(line[i:(i+8)]) for i in [30,38,46]]
-
-        if resn[-1].isalpha(): 
-            resa,resn = resn[-1],int(resn[:-1])-1
-        else: 
-            resa,resn = "",int(resn)-1
-#         resn = int(resn)
-        if resn < min_resn: 
-            min_resn = resn
-        if resn > max_resn: 
-            max_resn = resn
-        if resn not in xyz: 
-            xyz[resn] = {}
-        if resa not in xyz[resn]: 
-            xyz[resn][resa] = {}
-        if resn not in seq: 
-            seq[resn] = {}
-        if resa not in seq[resn]: 
-            seq[resn][resa] = resi
-
-        if atom not in xyz[resn][resa]:
-          xyz[resn][resa][atom] = np.array([x,y,z])
-
-  # convert to numpy arrays, fill in missing values
-  seq_,xyz_ = [],[]
-  try:
-      for resn in range(min_resn,max_resn+1):
-        if resn in seq:
-          for k in sorted(seq[resn]): seq_.append(aa_3_N.get(seq[resn][k],20))
-        else: seq_.append(20)
-        if resn in xyz:
-          for k in sorted(xyz[resn]):
-            for atom in atoms:
-              if atom in xyz[resn][k]: xyz_.append(xyz[resn][k][atom])
-              else: xyz_.append(np.full(3,np.nan))
-        else:
-          for atom in atoms: xyz_.append(np.full(3,np.nan))
-      return np.array(xyz_).reshape(-1,len(atoms),3), N_to_AA(np.array(seq_))
-  except TypeError:
-      return 'no_chain', 'no_chain'
-
-def parse_single_PDB(path_to_pdb, input_chain_list=None, ca_only=False):
-    # c=0
-    pdb_dict_list = []
-    init_alphabet = ['A', 'B', 'C', 'D', 'E', 'F', 'G','H', 'I', 'J','K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T','U', 'V','W','X', 'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f', 'g','h', 'i', 'j','k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't','u', 'v','w','x', 'y', 'z']
-    extra_alphabet = [str(item) for item in list(np.arange(300))]
-    chain_alphabet = init_alphabet + extra_alphabet
-     
-    if input_chain_list:
-        chain_alphabet = input_chain_list  
- 
-
-    biounit = path_to_pdb
-    # for biounit in biounit_names:
-    my_dict = {}
-    s = 0
-    concat_seq = ''
-    concat_N = []
-    concat_CA = []
-    concat_C = []
-    concat_O = []
-    concat_mask = []
-    coords_dict = {}
-    for letter in chain_alphabet:
-        if ca_only:
-            sidechain_atoms = ['CA']
-        else:
-            sidechain_atoms = ['N', 'CA', 'C', 'O']
-        xyz, seq = parse_PDB_biounits(biounit, atoms=sidechain_atoms, chain=letter)
-        if type(xyz) != str:
-            concat_seq += seq[0]
-            my_dict['seq_chain_'+letter]=seq[0]
-            coords_dict_chain = {}
-            if ca_only:
-                coords_dict_chain['CA_chain_'+letter]=xyz.tolist()
-            else:
-                coords_dict_chain['N_chain_' + letter] = xyz[:, 0, :].tolist()
-                coords_dict_chain['CA_chain_' + letter] = xyz[:, 1, :].tolist()
-                coords_dict_chain['C_chain_' + letter] = xyz[:, 2, :].tolist()
-                coords_dict_chain['O_chain_' + letter] = xyz[:, 3, :].tolist()
-            my_dict['coords_chain_'+letter]=coords_dict_chain
-            s += 1
-    fi = biounit.rfind("/")
-    
-    my_dict['name']=biounit[(fi+1):-4]
-    my_dict['num_of_chains'] = s
-    my_dict['seq'] = concat_seq
-    if s <= len(chain_alphabet):
-        return my_dict['name'],my_dict
-        # pdb_dict_list.append(my_dict)
-        # c+=1
-    # return pdb_dict_list
-
-def parse_pdb_dir(pdb_files):
-    
-    for file in pdb_files:
-        yield parse_single_PDB(file)
-
-
-def fermi_transform(x):
-    """
-    Applies a Fermi transformation to values
-    """
-    alpha = 3.0
-    beta = 0.4
-    y = 1.0 / (1.0 + np.exp(-beta * (x - alpha)))
-    return y
-
-
-def inverse_fermi_transform(x):
-    """
-    Applies an inverse Fermi transformation to values
-    """
-    alpha = 3.0
-    beta = 0.4
-    EPS = 10.0 ** (-12)
-    y = 0.0
-    if x == 1.0:
-        y = 40.0
-    elif x > 0.0 and 1.0 > x:
-        y = (alpha * beta - np.log(-1.0 + 1.0 / x + EPS)) / beta
-    elif x == 0.0:
-        y = -40.0
-    return y
+import numpy as np
+import torch
 
 def tied_featurize(
-    batch, 
-    device, 
-    chain_dict, 
-    fixed_position_dict=None, 
-    omit_AA_dict=None, 
-    tied_positions_dict=None, 
-    pssm_dict=None, 
-    bias_by_res_dict=None, 
+    batch,
+    device,
+    chain_dict,
+    fixed_position_dict=None,
+    omit_AA_dict=None,
+    tied_positions_dict=None,
+    pssm_dict=None,
+    bias_by_res_dict=None,
     ca_only=False):
     """ Pack and pad batch into torch tensors """
     alphabet = 'ACDEFGHIKLMNPQRSTVWYX'
@@ -225,8 +45,8 @@ def tied_featurize(
         else:
             masked_chains = [item[-1:] for item in list(b) if item[:10]=='seq_chain_']
             visible_chains = []
-        masked_chains.sort() #sort masked_chains 
-        visible_chains.sort() #sort visible_chains 
+        masked_chains.sort() #sort masked_chains
+        visible_chains.sort() #sort visible_chains
         all_chains = masked_chains + visible_chains
     for i, b in enumerate(batch):
         mask_dict = {}
@@ -299,7 +119,7 @@ def tied_featurize(
                     if len(x_chain.shape) == 2:
                         x_chain = x_chain[:,None,:]
                 else:
-                    x_chain = np.stack([chain_coords[c] for c in [f'N_chain_{letter}', f'CA_chain_{letter}', f'C_chain_{letter}', f'O_chain_{letter}']], 1) #[chain_lenght,4,3]               
+                    x_chain = np.stack([chain_coords[c] for c in [f'N_chain_{letter}', f'CA_chain_{letter}', f'C_chain_{letter}', f'O_chain_{letter}']], 1) #[chain_lenght,4,3]
                 x_chain_list.append(x_chain)
                 chain_mask_list.append(chain_mask)
                 chain_seq_list.append(chain_seq)
@@ -338,7 +158,7 @@ def tied_featurize(
                 else:
                     bias_by_res_list.append(np.zeros([chain_length, 21]))
 
-       
+
         letter_list_np = np.array(letter_list)
         tied_pos_list_of_lists = []
         tied_beta = np.ones(L_max)
@@ -361,7 +181,7 @@ def tied_featurize(
         tied_pos_list_of_lists_list.append(tied_pos_list_of_lists)
 
 
- 
+
         x = np.concatenate(x_chain_list,0) #[L, 4, 3]
         all_sequence = "".join(chain_seq_list)
         m = np.concatenate(chain_mask_list,0) #[L,], 1.0 for places that need to be predicted
@@ -440,6 +260,7 @@ def tied_featurize(
         X_out = X
     return X_out, S, mask, lengths, chain_M, chain_encoding_all, letter_list_list, visible_list_list, masked_list_list, masked_chain_length_list_list, chain_M_pos, omit_AA_mask, residue_idx, dihedral_mask, tied_pos_list_of_lists_list, pssm_coef_all, pssm_bias_all, pssm_log_odds_all, bias_by_res_all, tied_beta
 
+
 def get_pdb(pdb,wt_seq,wt_name, check_assert = True):
     if check_assert:
         assert len(pdb["seq"]) == len(wt_seq)
@@ -454,7 +275,7 @@ def get_pdb(pdb,wt_seq,wt_name, check_assert = True):
             chainid = k.split("_")[-1]
             break
     assert chainid is not None
-    
+
     coords = pdb['coords_chain_{}'.format(chainid)]
     coords = {k.split('_')[0]:v for k,v in coords.items()}
     coords = {k:torch.FloatTensor(v) for k,v in coords.items()}
@@ -480,13 +301,13 @@ def get_pdb(pdb,wt_seq,wt_name, check_assert = True):
     fixed_positions_dict = None
     device = 'cpu'
     X, S, mask, lengths, chain_M, chain_encoding_all, chain_list_list, visible_list_list, masked_list_list, masked_chain_length_list_list, chain_M_pos, omit_AA_mask, residue_idx, dihedral_mask, tied_pos_list_of_lists_list, pssm_coef, pssm_bias, pssm_log_odds_all, bias_by_res_all, tied_beta = tied_featurize(
-        batch_clones, 
+        batch_clones,
         device,
-        chain_id_dict, 
-        fixed_positions_dict, 
-        omit_AA_dict=None, 
-        tied_positions_dict=None, 
-        pssm_dict=None, 
+        chain_id_dict,
+        fixed_positions_dict,
+        omit_AA_dict=None,
+        tied_positions_dict=None,
+        pssm_dict=None,
         bias_by_res_dict=None,
         ca_only=False)
     protein['X']=X
@@ -497,20 +318,10 @@ def get_pdb(pdb,wt_seq,wt_name, check_assert = True):
     protein['residue_idx']=residue_idx
     protein['chain_encoding_all']=chain_encoding_all
     protein['randn_1']=torch.randn(chain_M.shape, device=X.device)
-    
+
     return protein
-import json
-def parse_pdb(structure_path,structure_path_json):
-    if not os.path.exists(structure_path_json):
-        
-        end='*.pdb'
-        pdb_files = glob.glob(os.path.join(structure_path,end))
-        json_dict = {}
-        for pdb_name, pdb_dict in tqdm(parse_pdb_dir(pdb_files),total=len(pdb_files)):
-            json_dict[pdb_name] = pdb_dict
-        with open(structure_path_json, 'w') as file:
-            json.dump(json_dict, file)
-            
+
+
 def alt_parse_PDB_biounits(x, atoms=['N', 'CA', 'C'], chain=None):
     '''
   input:  x = PDB filename

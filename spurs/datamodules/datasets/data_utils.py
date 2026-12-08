@@ -1,25 +1,9 @@
-# https://github.com/BytedProtein/ByProt/blob/dd279dc85f76ee2c28c819b71bf3911b90159f0a/src/byprot/datamodules/datasets/data_utils.py
-import heapq
-import itertools
-import math
-import os
-import pickle
-import re
-import shutil
-from pathlib import Path
-from typing import (Any, Callable, Iterator, List, Sequence, Tuple, TypeVar,
-                    Union)
+# Adapted from ByProt (Apache-2.0); modified for inference-only use.
+# See THIRD_PARTY.md and licenses/byprot.txt.
+# Alphabet API adapted from ByProt; see THIRD_PARTY.md.
+from typing import Any
 
 import esm
-import numpy as np
-import torch
-from pytorch_lightning.utilities.seed import seed_everything
-from torch import distributed as dist
-from torch import nn
-from torch.utils.data import DataChunk
-from torch.utils.data.distributed import DistributedSampler
-from torch.utils.data.sampler import BatchSampler, SequentialSampler
-
 
 class Alphabet(object):
     def __init__(self, name='esm', featurizer='cath', alphabet_cfg={}, featurizer_cfg={'single_mut': False,'mut_seq':False}):
@@ -57,24 +41,19 @@ class Alphabet(object):
     def get_featurizer(self, name='cath', **kwds):
         if name == 'cath':
             from .batch import Featurizer
-            return Featurizer(alphabet=self, 
-                              to_pifold_format=kwds.get('to_pifold_format', False),
-                              coord_nan_to_zero=kwds.get('coord_nan_to_zero', True))
-        elif name == 'multichain':
-            from .multichain import Featurizer
-            return Featurizer(self, **kwds)
-        elif name == 'ddg':
-            from .ddg import Featurizer
-            return Featurizer(alphabet=self, 
+            return Featurizer(alphabet=self,
                               to_pifold_format=kwds.get('to_pifold_format', False),
                               coord_nan_to_zero=kwds.get('coord_nan_to_zero', True))
         elif name == 'megascale':
             from .megascale import Featurizer
-            return Featurizer(alphabet=self, 
+            return Featurizer(alphabet=self,
                               to_pifold_format=kwds.get('to_pifold_format', False),
                               coord_nan_to_zero=kwds.get('coord_nan_to_zero', True),
                               single_mut= kwds.get('single_mut', False),
                               mut_seq= kwds.get('mut_seq', False))
+
+        else:
+            raise ValueError("Unsupported inference featurizer: " + name)
 
     @property
     def featurizer(self):
@@ -98,119 +77,3 @@ class Alphabet(object):
                 line = [self.get_tok(id) for id in ids]
             ret.append(line)
         return ret
-
-
-T_co = TypeVar("T_co", covariant=True)
-
-
-def identity(example):
-    return example
-
-
-class MaxTokensBatchSampler(BatchSampler):
-    def __init__(
-        self,
-        dataset,
-        batch_size,
-        max_tokens=6000,
-        drop_last=False,
-        distributed=False,
-        sort_key: Callable = None,
-        sort=False,
-        buffer_size_multiplier=100,
-        seed=42,
-        shuffle=True
-    ):
-        self.distibuted = distributed
-        if distributed:
-            sampler = DistributedSampler(dataset, shuffle=shuffle)
-        else:
-            sampler = SequentialSampler(dataset)
-        super().__init__(sampler, batch_size, drop_last)
-
-        self.max_tokens = max_tokens
-        self.sort_key = sort_key
-        self.sort = sort
-        self.max_buffer_size = max_tokens * buffer_size_multiplier
-
-        self._epoch = 0
-        self._seed = seed
-        self.shuffle = shuffle
-
-        self.bucket_batches = []
-        self._num_samples = None
-        self._build_batches()
-
-    def __len__(self):
-        return len(self.bucket_batches)
-
-    def __iter__(self) -> Iterator[DataChunk[T_co]]:
-        for batch, batch_size in self.bucket_batches:
-            yield batch
-
-    def _build_batches(self):
-        buffer: List = []
-        buffer_size: int = 0
-
-        batch: List = []
-        batch_size: int = 0
-
-        bucket_batches = []
-
-        if self.sort:
-            indices = sorted(list(self.sampler), key=self.sort_key)
-        else:
-            indices = self.sampler
-
-        for index in indices:
-            # 1) add to buffer
-            length = self.sort_key(index)
-            heapq.heappush(buffer, (length, index))
-            buffer_size += length
-
-            # 2) create batches in the sorted buffer once buffer is full
-            if buffer_size > self.max_buffer_size:
-                length, index = heapq.heappop(buffer)
-                buffer_size -= length
-                if batch_size + length > self.max_tokens:
-                    bucket_batches.append((batch, batch_size))
-                    batch, batch_size = [], 0
-                batch.append(index)
-                batch_size += length
-
-        # 3) create batches from the rest data in the buffer
-        while buffer:
-            length, index = heapq.heappop(buffer)
-            # print(length, index)
-            if batch_size + length > self.max_tokens:
-                bucket_batches.append((batch, batch_size))
-                batch, batch_size = [], 0
-            batch.append(index)
-            batch_size += length
-
-        # 4) the last batch
-        if batch:
-            bucket_batches.append((batch, batch_size))
-
-        # 5) maybe shuffle
-        if self.shuffle:
-            seed_everything(self._seed + self._epoch)
-            np.random.shuffle(bucket_batches)
-
-        # 6) carefully deal with DDP, ensuring that every worker
-        #      has the same number of batches
-        if self.distibuted:
-            num_samples = torch.tensor(len(bucket_batches)).to(self.sampler.rank)
-            dist.all_reduce(num_samples, op=dist.ReduceOp.MAX)
-            num_samples = num_samples.item()
-
-            if len(bucket_batches) < num_samples:
-                padding_size = num_samples - len(bucket_batches)
-                bucket_batches += bucket_batches[:padding_size]
-
-        self.bucket_batches = bucket_batches
-
-    def set_epoch(self, epoch):
-        self._epoch = epoch
-        if self.distibuted:
-            self.sampler.set_epoch(epoch)
