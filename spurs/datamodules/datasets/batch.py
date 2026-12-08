@@ -1,66 +1,14 @@
-# https://github.com/BytedProtein/ByProt/blob/dd279dc85f76ee2c28c819b71bf3911b90159f0a/src/byprot/datamodules/datasets/cath.py#L123
-import json
-import os
-from functools import partial
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
-
-import numpy as np
-import torch
-from spurs import utils
-from torch.nn import functional as F
-from torch.utils.data.datapipes.map import SequenceWrapper
-from torch.utils.data.dataset import Subset
-
-from .data_utils import Alphabet
+# Adapted from ByProt (Apache-2.0); modified for inference-only use.
+# See THIRD_PARTY.md and licenses/byprot.txt.
+# Coordinate batching adapted from ByProt; see THIRD_PARTY.md.
+from typing import Sequence, Tuple
 
 import esm
+import numpy as np
+import torch
+from torch.nn import functional as F
 
-log = utils.get_logger(__name__)
-
-# NOTE: batch is a list mapping
-# each mapping has columns:
-#   name: str
-#   seq: str. sequence of amino acids
-#   coords: Dict[str, List[1d-array]]). e.g., {"N": [[0, 0, 0], [0.1, 0.1, 0.1], ..], "Ca": [...], ..}
-def collate_batch(
-    batch: List[Dict[str, Any]],
-    batch_converter,
-    transform=None,
-    atoms=('N', 'CA', 'C', 'O')
-):
-    seqs, coords = [], []
-    names = []
-    for entry in batch:
-        _seq, _coords = entry['seq'], entry['coords']
-        seqs.append(_seq)
-        # [L, 3] x 4 -> [L, 4, 3]
-        coords.append(
-            # np.stack([_coords[c] for c in ['N', 'CA', 'C', 'O']], 1)
-            np.stack([_coords[c] for c in atoms], 1)
-        )
-        names.append(entry['name'])
-
-    coords, confidence, strs, tokens, lengths, coord_mask = batch_converter.from_lists(
-        coords_list=coords, confidence_list=None, seq_list=seqs
-    )
-
-    # coords, tokens, coord_mask, lengths = featurize(batch, torch.device('cpu'), 0)
-    # coord_mask = coord_mask > 0.5
-    batch_data = {
-        'coords': coords,
-        'tokens': tokens,
-        'confidence': confidence,
-        'coord_mask': coord_mask,
-        'lengths': lengths,
-        'seqs': seqs,
-        'names': names
-    }
-
-    if transform is not None:
-        batch_data = transform(batch_data)
-
-    return batch_data
-
+from .data_utils import Alphabet
 
 class CoordBatchConverter(esm.data.BatchConverter):
     def __init__(self, alphabet, coord_pad_inf=False, coord_nan_to_zero=True, to_pifold_format=False):
@@ -194,91 +142,16 @@ class CoordBatchConverter(esm.data.BatchConverter):
         return result
 
 
-def new_arange(x, *size):
-    """
-    Return a Tensor of `size` filled with a range function on the device of x.
-    If size is empty, using the size of the variable x.
-    """
-    if len(size) == 0:
-        size = x.size()
-    return torch.arange(size[-1], device=x.device).expand(*size).contiguous()
-
-
-class ToSabdabDataFormat(object):
-    def __init__(self, alphabet) -> None:
-        self.alphabet_ori = alphabet
-
-        from spurs.utils.protein import constants
-        UNK = constants.ressymb_to_resindex['X']
-        self.aa_map = {}
-        for ind, tok in enumerate(alphabet.all_toks):
-            if tok != '<pad>':
-                self.aa_map[ind] = constants.ressymb_to_resindex.get(tok, UNK)
-            else:
-                self.aa_map[ind] = 21
-
-    def _map_aatypes(self, tokens):
-        sizes = tokens.size()
-        mapped_aa_flat = tokens.new_tensor([self.aa_map[ind] for ind in tokens.flatten().tolist()])
-        return mapped_aa_flat.reshape(*sizes)
-
-    def __call__(self, batch_data) -> Any:
-        """
-            coords          -> `pos_heavyatom` [B, num_res, num_atom, 3]
-            tokens          -> `aa` [B, num_res]
-            coord_mask      -> `mask_heavyatom` [B, num_res, num_atom]
-            all_zeros       -> `mask` [B, num_res]
-            all_zeros       -> `chain_nb` [B, num_res]
-            range           -> `res_nb` [B, num_res]
-            coord_mask      -> `generate_flag` [B, num_res]
-            all_ones        -> `fragment_type` [B, num_res]
-
-            coord_padding_mask: coord_padding_mask
-            confidence: confidence,
-        """
-
-        batch_data['pos_heavyatom'] = batch_data.pop('coords')
-        batch_data['aa'] = self._map_aatypes(batch_data.pop('tokens'))
-        batch_data['mask'] = batch_data.pop('coord_mask').bool()
-        batch_data['mask_heavyatom'] = batch_data['mask'][:, :, None].repeat(1, 1, batch_data['pos_heavyatom'].shape[2])
-        batch_data['chain_nb'] = torch.full_like(batch_data['aa'], fill_value=0, dtype=torch.int64)
-        batch_data['res_nb'] = new_arange(batch_data['aa'])
-        batch_data['generate_flag'] = batch_data['mask'].clone()
-        batch_data['fragment_type'] = torch.full_like(batch_data['aa'], fill_value=1, dtype=torch.int64)
-
-        return batch_data
-
-
-def ToPiFoldFormat(X, S, cfd, pad_special_tokens=False):
-    mask = torch.isfinite(torch.sum(X, [-2, -1]))  # atom mask
-    numbers = torch.sum(mask, dim=1).long()
-
-    S_new = torch.zeros_like(S)
-    X_new = torch.zeros_like(X) + np.nan
-    cfd_new = torch.zeros_like(cfd)
-
-    for i, n in enumerate(numbers):
-        X_new[i, :n] = X[i][mask[i] == 1]
-        S_new[i, :n] = S[i][mask[i] == 1]
-        cfd_new[i, :n] = cfd[i][mask[i] == 1]
-
-    X = X_new
-    S = S_new
-    cfd = cfd_new
-
-    return X, S, cfd_new
-
-
 class Featurizer(object):
-    def __init__(self, alphabet: Alphabet, 
-                 to_pifold_format=False, 
+    def __init__(self, alphabet: Alphabet,
+                 to_pifold_format=False,
                  coord_nan_to_zero=True,
                  atoms=('N', 'CA', 'C', 'O')):
         self.alphabet = alphabet
         self.batcher = CoordBatchConverter(
             alphabet=alphabet,
             coord_pad_inf=alphabet.add_special_tokens,
-            to_pifold_format=to_pifold_format, 
+            to_pifold_format=to_pifold_format,
             coord_nan_to_zero=coord_nan_to_zero
         )
 

@@ -1,11 +1,4 @@
-import importlib
-from omegaconf import DictConfig
-import os
-import glob
-
-from spurs.utils import import_modules
-
-
+"""Model registration without importing unrelated models at package import."""
 
 MODEL_REGISTRY = {}
 
@@ -15,8 +8,3 @@ def register_model(name):
         MODEL_REGISTRY[name] = cls
         return cls
     return decorator
-
-
-
-# automatically import any Python files in the models/ directory
-import_modules(os.path.dirname(__file__), "spurs.models", excludes=['protein_structure_prediction'])

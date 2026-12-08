@@ -1,0 +1,5 @@
+include README.md LICENSE THIRD_PARTY.md requirements.txt
+recursive-include licenses *.txt
+recursive-include assets *.png *.svg *.py
+recursive-include examples *.py
+include data/inference_example/DOCK1_MOUSE.pdb

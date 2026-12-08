@@ -1,3 +1,5 @@
+# Adapted from ByProt (Apache-2.0); modified for inference-only use.
+# See THIRD_PARTY.md and licenses/byprot.txt.
 # https://github.com/BytedProtein/ByProt/blob/dd279dc85f76ee2c28c819b71bf3911b90159f0a/src/byprot/models/fixedbb/__init__.py
 from omegaconf import OmegaConf
 try:
@@ -6,7 +8,6 @@ try:
 except:
     ESM_INSTALLED = False
 
-from spurs.utils.config import compose_config, merge_config
 
 import torch
 from torch import nn

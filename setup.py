@@ -1,16 +1,25 @@
+from pathlib import Path
+
 from setuptools import find_packages, setup
 
-# Read requirements.txt and filter out git URLs
-with open("requirements.txt") as f:
-    requirements = [line.strip() for line in f if not line.strip().startswith('git+')]
+root = Path(__file__).parent
+requirements = [
+    line.strip()
+    for line in (root / "requirements.txt").read_text().splitlines()
+    if line.strip() and not line.lstrip().startswith("#")
+]
 
 setup(
-    name="spurs",  
-    version="1.0.0",
-    description="",
-    author="Ziang Li",
-    author_email="zaing at gatech.edu",
+    name="spurs",
+    version="2.0.0",
+    description="Protein stability and function inference with SPURS2 and SPURSx",
+    long_description=(root / "README.md").read_text(),
+    long_description_content_type="text/markdown",
+    author="Ziang Li and Yunan Luo",
+    url="https://github.com/luo-group/SPURS",
+    license="MIT",
+    license_files=["LICENSE", "THIRD_PARTY.md", "licenses/*.txt"],
+    python_requires=">=3.9",
     install_requires=requirements,
-    packages=find_packages(),  
-    package_dir={"": "."},  
+    packages=find_packages(include=["spurs", "spurs.*"]),
 )
